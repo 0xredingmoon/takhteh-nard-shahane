@@ -52,6 +52,16 @@ export const TRANSLATIONS = {
       'برای تجربه واقعی تخته نرد هخامنشی بدون حاشیه و با مهره‌های بزرگ، حالت افقی تمام‌صفحه را فعال کنید.',
     rotateFullscreenCta: 'تمام صفحه و چرخش افقی',
     continuePortrait: 'ادامه در حالت عمودی',
+    iphoneFullscreenTitle: 'تمام‌صفحه در آیفون',
+    iphoneFullscreenDesc:
+      'آیفون داخل مرورگر تمام‌صفحه نمی‌شود و دکمهٔ تمام‌صفحه‌ای ندارد؛ راه درستش اضافه کردن بازی به صفحهٔ اصلی است. بعد از آن، بازی از روی آیکن خودش و کاملاً تمام‌صفحه، بدون نوار مرورگر باز می‌شود.',
+    iphoneStepShare: '۱) دکمهٔ اشتراک‌گذاری (مربع و فلش رو به بالا) را در نوار مرورگر بزنید.',
+    iphoneStepAdd: '۲) گزینهٔ «افزودن به صفحهٔ اصلی» را انتخاب کنید و «افزودن» را بزنید.',
+    iphoneStepOpen: '۳) آیکن بازی روی صفحهٔ اصلی را باز کنید؛ بازی تمام‌صفحه و افقی اجرا می‌شود.',
+    iphoneChromeNote:
+      'در کروم آیفون: دکمهٔ «⋯» بالای صفحه ← «اشتراک‌گذاری» ← «افزودن به صفحهٔ اصلی».',
+    iphoneDismiss: 'متوجه شدم، ادامه بازی',
+    rotateOnlyTitle: 'فقط بچرخانید',
     noMoves: 'حرکتی ممکن نیست! نوبت به حریف می‌رسد',
     yourTurnRoll: 'نوبت شماست — تاس بریزید',
     yourTurnMove: 'مهره‌ای را برای حرکت انتخاب کنید',
@@ -244,6 +254,16 @@ export const TRANSLATIONS = {
       'For full-size Persepolis checkers and zero-margin gameplay on mobile, switch to landscape fullscreen.',
     rotateFullscreenCta: 'Fullscreen & Rotate',
     continuePortrait: 'Continue in Portrait',
+    iphoneFullscreenTitle: 'Fullscreen on iPhone',
+    iphoneFullscreenDesc:
+      'iPhone has no in-browser fullscreen button — the right way is Add to Home Screen. Then the game opens from its own icon, truly fullscreen with no browser bars.',
+    iphoneStepShare: '1) Tap the Share button (square with up arrow) in the browser bar.',
+    iphoneStepAdd: '2) Choose “Add to Home Screen”, then tap “Add”.',
+    iphoneStepOpen: '3) Open the game icon on your home screen — it runs fullscreen in landscape.',
+    iphoneChromeNote:
+      'In Chrome on iPhone: tap “⋯” at the top ← Share ← Add to Home Screen.',
+    iphoneDismiss: 'Got it, continue playing',
+    rotateOnlyTitle: 'Just rotate',
     noMoves: 'No legal moves! Turn passes to opponent',
     yourTurnRoll: 'Your turn — Roll the dice',
     yourTurnMove: 'Select a checker to move',

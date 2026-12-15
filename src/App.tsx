@@ -27,6 +27,7 @@ import {
   OutcomeModal,
   PauseSettingsModal,
 } from './components/GameModals';
+import { IphoneFullscreenGuide } from './components/IphoneFullscreenGuide';
 import { ReactionOverlay } from './components/ReactionOverlay';
 import { RotatePromptOverlay } from './components/RotatePromptOverlay';
 import { StickerDrawer } from './components/StickerDrawer';
@@ -235,7 +236,27 @@ export default function App() {
     localStorage.setItem('tn_name', playerName);
   }, [playerName]);
 
+  const [showIphoneGuide, setShowIphoneGuide] = useState(false);
+
+  // iPhone (Safari + Chrome) has NO in-page fullscreen API at all: the only
+  // true fullscreen path is "Add to Home Screen" (standalone web-app mode).
+  const isIosDevice = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isIphoneLike =
+      /iPhone|iPad|iPod/.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+    return isIphoneLike && !isStandalone;
+  }, []);
+
   const toggleFullscreen = useCallback(async () => {
+    if (isIosDevice) {
+      setShowIphoneGuide(true);
+      return;
+    }
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen?.();
@@ -245,7 +266,7 @@ export default function App() {
     } catch {
       // Some iOS mobile browsers disallow programmatic fullscreen; fail gracefully
     }
-  }, []);
+  }, [isIosDevice]);
 
   const enterFullscreenLandscape = useCallback(async () => {
     try {
@@ -2223,7 +2244,13 @@ export default function App() {
           t={t}
           onEnterFullscreenLandscape={enterFullscreenLandscape}
           onDismiss={() => setPortraitDismissed(true)}
+          isIos={isIosDevice}
+          onOpenIphoneGuide={() => setShowIphoneGuide(true)}
         />
+      )}
+
+      {showIphoneGuide && (
+        <IphoneFullscreenGuide t={t} onClose={() => setShowIphoneGuide(false)} />
       )}
 
       {liveSocialBanner}

@@ -5,12 +5,16 @@ interface RotatePromptOverlayProps {
   t: TranslationDict;
   onEnterFullscreenLandscape: () => void;
   onDismiss: () => void;
+  isIos?: boolean;
+  onOpenIphoneGuide?: () => void;
 }
 
 export function RotatePromptOverlay({
   t,
   onEnterFullscreenLandscape,
   onDismiss,
+  isIos = false,
+  onOpenIphoneGuide,
 }: RotatePromptOverlayProps) {
   return (
     <div
@@ -51,14 +55,25 @@ export function RotatePromptOverlay({
         </div>
 
         <div className="w-full flex flex-col gap-2.5 pt-1">
-          <button
-            type="button"
-            onClick={onEnterFullscreenLandscape}
-            className="w-full min-h-[50px] px-4 rounded-xl bg-gradient-to-r from-[#D99126] via-[#EAB308] to-[#C87D1C] hover:brightness-110 active:scale-[0.98] text-[#1D1005] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_8px_22px_rgba(217,145,38,0.35)] cursor-pointer"
-          >
-            <Maximize2 className="w-4 h-4 shrink-0" />
-            <span>{t.rotateFullscreenCta}</span>
-          </button>
+          {isIos && onOpenIphoneGuide ? (
+            <button
+              type="button"
+              onClick={onOpenIphoneGuide}
+              className="w-full min-h-[50px] px-4 rounded-xl bg-gradient-to-r from-[#D99126] via-[#EAB308] to-[#C87D1C] hover:brightness-110 active:scale-[0.98] text-[#1D1005] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_8px_22px_rgba(217,145,38,0.35)] cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4 shrink-0" />
+              <span>{t.iphoneFullscreenTitle}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onEnterFullscreenLandscape}
+              className="w-full min-h-[50px] px-4 rounded-xl bg-gradient-to-r from-[#D99126] via-[#EAB308] to-[#C87D1C] hover:brightness-110 active:scale-[0.98] text-[#1D1005] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_8px_22px_rgba(217,145,38,0.35)] cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4 shrink-0" />
+              <span>{t.rotateFullscreenCta}</span>
+            </button>
+          )}
 
           <button
             type="button"

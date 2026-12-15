@@ -1,0 +1,27 @@
+{
+  "name": "تخته نرد شاهانه",
+  "short_name": "تخته نرد",
+  "description": "بازی کامل تخته نرد آنلاین دو نفره با چیدمان موبایل‌محور و حالت تمام‌صفحه",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0D1F1A",
+  "theme_color": "#0D1F1A",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
