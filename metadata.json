@@ -1,0 +1,6 @@
+{
+  "name": "تخته نرد شاهانه",
+  "description": "بازی کامل تخته نرد آنلاین دو نفره با قوانین دقیق، حریف هوشمند، طراحی موبایل‌محور و پک‌های استیکر و ری‌اکشن اختصاصی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
