@@ -29,6 +29,20 @@ class SoundEngine {
     }
   }
 
+  private haptic(pattern: number | number[]): void {
+    if (this.muted || typeof navigator === 'undefined') return;
+    if (!this.gestureUnlocked && !navigator.userActivation?.hasBeenActive) {
+      return;
+    }
+    try {
+      if (typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // Ignore on browsers without vibration support
+    }
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
     if (!this.gestureUnlocked && !navigator.userActivation?.hasBeenActive) {
@@ -233,6 +247,7 @@ class SoundEngine {
    * Called directly by the 3D physics engine when a die hits the wooden floor or rail.
    */
   public playDiceBounce(intensity = 0.75, isWall = false): void {
+    if (intensity > 0.45) this.haptic(isWall ? 10 : 7);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -250,6 +265,7 @@ class SoundEngine {
    * ("tak-taka-tik-tik-trr") for BOTH dice slightly staggered!
    */
   public playDiceRoll(): void {
+    this.haptic([12, 32, 9, 24, 7]);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t0 = ctx.currentTime;
@@ -310,6 +326,7 @@ class SoundEngine {
    * Weighted carved wood/ivory checker sliding gently and landing cleanly on walnut wood.
    */
   public playMove(isBearOff = false): void {
+    this.haptic(isBearOff ? [10, 18, 8] : 9);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -359,6 +376,7 @@ class SoundEngine {
    * followed by the captured checker landing on the raised central walnut bar!
    */
   public playHit(): void {
+    this.haptic([20, 30, 14]);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -378,6 +396,7 @@ class SoundEngine {
    * Heavy solid antique-brass doubling cube placed decisively on the walnut shelf.
    */
   public playDouble(): void {
+    this.haptic([18, 22, 24]);
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;

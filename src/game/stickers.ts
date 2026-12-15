@@ -1,18 +1,15 @@
-import titleKhatamBg from '../assets/images/title_khatam_bg_1797277951139.jpg';
-import woodWalnutTexture from '../assets/images/wood_walnut_texture_1797277953855.jpg';
-import iranianWalnutBurl from '../assets/images/iranian_walnut_burl_1797299464745.jpg';
-import walnutInlayFloor from '../assets/images/walnut_inlay_floor_1797299480806.jpg';
-import persianSilkCarpet from '../assets/images/persian_silk_carpet_1797299592359.jpg';
-import persepolisBoardWood from '../assets/images/persepolis_board_wood_1797297136791.jpg';
-import persepolisTableBg from '../assets/images/persepolis_table_bg_1797297137620.jpg';
-import checkerIvoryReal from '../assets/images/checker_ivory_real_1797297527839.jpg';
-import checkerEbonyReal from '../assets/images/checker_ebony_real_1797297526626.jpg';
-import veneerMahoganyGrain from '../assets/images/veneer_mahogany_grain_1797297546487.jpg';
-import veneerMapleIvory from '../assets/images/veneer_maple_ivory_1797297547229.jpg';
-import stickerChay from '../assets/images/sticker_chay_1797277953529.jpg';
-import stickerDiceKing from '../assets/images/sticker_dice_king_1797277953004.jpg';
-import stickerTeaMaster from '../assets/images/sticker_tea_master_1797277953918.jpg';
-import stickerShockedCat from '../assets/images/sticker_shocked_cat_1797277955805.jpg';
+import titleKhatamBg from '../assets/images/title_khatam_bg_1797277951139.webp';
+import iranianWalnutBurl from '../assets/images/iranian_walnut_burl_1797299464745.webp';
+import walnutInlayFloor from '../assets/images/walnut_inlay_floor_1797299480806.webp';
+import persianSilkCarpet from '../assets/images/persian_silk_carpet_1797299592359.webp';
+import checkerIvoryReal from '../assets/images/checker_ivory_real_1797297527839.webp';
+import checkerEbonyReal from '../assets/images/checker_ebony_real_1797297526626.webp';
+import veneerMahoganyGrain from '../assets/images/veneer_mahogany_grain_1797297546487.webp';
+import veneerMapleIvory from '../assets/images/veneer_maple_ivory_1797297547229.webp';
+import stickerChay from '../assets/images/sticker_chay_1797277953529.webp';
+import stickerDiceKing from '../assets/images/sticker_dice_king_1797277953004.webp';
+import stickerTeaMaster from '../assets/images/sticker_tea_master_1797277953918.webp';
+import stickerShockedCat from '../assets/images/sticker_shocked_cat_1797277955805.webp';
 
 export interface QuickReactionItem {
   id: string;
@@ -50,12 +47,10 @@ export interface StickerPack {
 }
 
 export const TITLE_BG_IMAGE = titleKhatamBg;
-export const WALNUT_WOOD_IMAGE = woodWalnutTexture;
+export const WALNUT_WOOD_IMAGE = iranianWalnutBurl;
 export const IRANIAN_WALNUT_BURL_IMG = iranianWalnutBurl;
 export const WALNUT_INLAY_FLOOR_IMG = walnutInlayFloor;
 export const PERSIAN_SILK_CARPET_IMG = persianSilkCarpet;
-export const PERSEPOLIS_BOARD_WOOD = persepolisBoardWood;
-export const PERSEPOLIS_TABLE_BG = persepolisTableBg;
 export const CHECKER_IVORY_IMG = checkerIvoryReal;
 export const CHECKER_EBONY_IMG = checkerEbonyReal;
 export const VENEER_MAHOGANY_IMG = veneerMahoganyGrain;

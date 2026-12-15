@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Bell,
@@ -17,17 +17,21 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import {
-  BackgammonBoard3D,
-  type CameraPreset,
-} from './components/BackgammonBoard3D';
+import type { CameraPreset } from './components/BackgammonBoard3D';
+import { OfflineIndicator } from './components/PWAInstallButton';
+
+const loadBoard3D = () =>
+  import('./components/BackgammonBoard3D').then((m) => ({
+    default: m.BackgammonBoard3D,
+  }));
+const BackgammonBoard3D = lazy(loadBoard3D);
 import { FriendsModal, type SocialTab } from './components/FriendsModal';
+import { IphoneFullscreenGuide } from './components/IphoneFullscreenGuide';
 import {
   DoubleOfferModal,
   OutcomeModal,
   PauseSettingsModal,
 } from './components/GameModals';
-import { IphoneFullscreenGuide } from './components/IphoneFullscreenGuide';
 import { ReactionOverlay } from './components/ReactionOverlay';
 import { RotatePromptOverlay } from './components/RotatePromptOverlay';
 import { StickerDrawer } from './components/StickerDrawer';
@@ -208,6 +212,14 @@ export default function App() {
     };
   }, []);
 
+  // Silently prefetch Three.js 3D board chunk after Title Screen paints
+  useEffect(() => {
+    const tId = window.setTimeout(() => {
+      loadBoard3D().catch(() => {});
+    }, 650);
+    return () => window.clearTimeout(tId);
+  }, []);
+
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr';
@@ -354,6 +366,9 @@ export default function App() {
             return [friend, ...prev];
           });
           setOnlineMap((prev) => ({ ...prev, [friend.code]: true }));
+        },
+        onFriendRequestDelivered: (code) => {
+          setOnlineMap((prev) => ({ ...prev, [code]: true }));
         },
         onIncomingGameInvite: (invite) => {
           soundEngine.playInviteChime();
@@ -654,6 +669,7 @@ export default function App() {
     !paused &&
     !showRotatePrompt &&
     isMyTurn &&
+    !diceRolling &&
     (match.phase === 'rolling' || match.phase === 'moving');
 
   const legalMoves = useMemo(() => {
@@ -792,7 +808,9 @@ export default function App() {
     }
     rolledTurnIdRef.current = match.turnId;
     setSelectedFrom(null);
-    triggerDiceAnimation();
+    if (!window.matchMedia?.('(pointer: coarse)').matches) {
+      triggerDiceAnimation();
+    }
 
     if (mode === 'online') {
       onlineClientRef.current?.send({ type: 'roll_dice' });
@@ -1510,6 +1528,7 @@ export default function App() {
           }}
           onStartLocal={() => startFreshOfflineMatch('local')}
         />
+        <OfflineIndicator lang={lang} />
         {liveSocialBanner}
         {friendsModalEl}
       </>
@@ -1550,34 +1569,238 @@ export default function App() {
         isMobileLandscape ? 'flex-row' : 'flex-col'
       }`}
     >
-      {isMobileLandscape ? (
-        /* ========== ZERO-MARGIN FULLSCREEN 3D MOBILE LANDSCAPE MODE ========== */
+      {/* Desktop & Mobile Portrait Top Opponent Strip */}
+      {!isMobileLandscape && (
         <>
-          <main className="relative z-10 flex-1 min-w-0 h-full overflow-hidden">
-            <BackgammonBoard3D
-              match={match}
-              perspective={perspective}
-              theme={theme}
-              cameraPreset={cameraPreset}
-              lang={lang}
-              t={t}
-              canInteract={canInteract}
-              legalMoves={legalMoves}
-              combinedTargets={combinedTargets}
-              selectedFrom={selectedFrom}
-              rollTriggerKey={rollTriggerKey}
-              onSelectPoint={handleSelectPoint}
-              onSelectBar={handleSelectBar}
-              onSelectBearOff={handleSelectBearOff}
-              onRollClick={handleRollDice}
-            />
-          </main>
+          <header className="relative z-20 shrink-0 h-11 sm:h-12 px-2 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2 border-b border-amber-300/20 bg-[#120A06]">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 sm:flex-initial">
+              <div
+                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0 overflow-hidden border-2 ${
+                  match.turn === topColor
+                    ? 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.75)]'
+                    : 'border-amber-200/30'
+                }`}
+              >
+                <img
+                  src={
+                    topColor === 'white' ? CHECKER_IVORY_IMG : CHECKER_EBONY_IMG
+                  }
+                  alt=""
+                  className="w-full h-full object-cover scale-[1.2]"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs sm:text-sm font-extrabold text-[#FFF8EB] truncate whitespace-nowrap">
+                    {topName}
+                  </span>
+                  {mode === 'online' && onlineRoom && (
+                    <span className="text-[11px] font-bold text-amber-300/80 tabular-nums whitespace-nowrap">
+                      #{formatNum(onlineRoom.roomCode, lang)}
+                    </span>
+                  )}
+                  {match.isCrawfordGame && (
+                    <span className="hidden sm:inline text-[10px] font-extrabold text-amber-300 border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 rounded-md whitespace-nowrap">
+                      {t.crawfordBadge}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-amber-100/75 tabular-nums whitespace-nowrap">
+                  <strong className="text-amber-300">
+                    {formatNum(match.scores[topColor], lang)}/
+                    {formatNum(match.targetScore, lang)}
+                  </strong>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {t.pip} {formatNum(topPips, lang)}
+                  </span>
+                </div>
+              </div>
+            </div>
 
-          {/* Slim High-Focus Side Rail for Mobile Landscape (Game + Quick Banter) */}
-          <aside
-            data-testid="landscape-side-dock"
-            className="relative z-20 w-[136px] shrink-0 h-full px-1.5 py-1.5 border-s border-amber-400/25 bg-[#120A06] flex flex-col justify-between gap-1"
-          >
+            {/* Center Status + Turn Timer (Desktop) */}
+            <div className="hidden md:flex items-center gap-3 min-w-0">
+              <span className="text-xs font-bold text-amber-200/95 whitespace-nowrap truncate max-w-[300px]">
+                {statusBanner}
+              </span>
+              {turnTimeLimit > 0 && (
+                <div
+                  data-testid="turn-clock"
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-extrabold tabular-nums ${
+                    isClockUrgent
+                      ? 'bg-red-950/90 border-red-400/70 text-red-200'
+                      : 'bg-[#1F150E] border-amber-400/35 text-amber-200'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span>{formatClock(turnSecondsLeft, lang)}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              {turnTimeLimit > 0 && (
+                <div
+                  data-testid="mobile-turn-clock"
+                  className={`md:hidden flex items-center gap-1 px-1.5 h-7 rounded-lg border text-[10px] font-extrabold tabular-nums ${
+                    isClockUrgent
+                      ? 'bg-red-950/90 border-red-400/70 text-red-200'
+                      : 'bg-[#1F150E] border-amber-400/35 text-amber-200'
+                  }`}
+                >
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span>{formatClock(turnSecondsLeft, lang)}</span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setSocialModalTab(
+                    pendingRequestsCount > 0 ? 'requests' : 'friends'
+                  );
+                  setOnlineLobbyOpen(true);
+                  handleRefreshOnline();
+                }}
+                aria-label={t.friendsBtn}
+                title={t.friendsBtn}
+                className="relative w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-200 flex items-center justify-center cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
+                {pendingRequestsCount > 0 && (
+                  <span className="absolute -top-1 -end-1 min-w-[15px] h-3.5 px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center tabular-nums">
+                    {formatNum(pendingRequestsCount, lang)}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="camera-toggle-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setCameraPreset((c) => (c === '3d' ? 'top' : '3d'));
+                }}
+                aria-label={t.cameraToggle}
+                title={cameraPreset === '3d' ? t.cameraTop : t.camera3D}
+                className="h-7 w-7 sm:w-auto sm:h-9 sm:px-2.5 rounded-lg sm:rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-200 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <Box className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="hidden lg:inline">
+                  {cameraPreset === '3d' ? t.camera3D : t.cameraTop}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  toggleFullscreen();
+                }}
+                aria-label={isFullscreen ? t.fullscreenExit : t.fullscreenEnter}
+                title={isFullscreen ? t.fullscreenExit : t.fullscreenEnter}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-100 flex items-center justify-center cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setMuted((v) => !v);
+                }}
+                aria-label={t.soundEffects}
+                className="hidden sm:flex w-9 h-9 rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-100 items-center justify-center cursor-pointer"
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-amber-200/55" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-amber-300" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setPaused(true);
+                }}
+                aria-label={t.pauseTitle}
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-100 flex items-center justify-center cursor-pointer"
+              >
+                <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
+              </button>
+            </div>
+          </header>
+
+          {turnTimeLimit > 0 && (
+            <div className="relative z-20 shrink-0 w-full h-[3px] bg-black/70">
+              <div
+                className={`h-full transition-all duration-700 ${
+                  isClockUrgent ? 'bg-red-500' : 'bg-amber-400'
+                }`}
+                style={{ width: `${clockPct}%` }}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {/* SINGLE PERSISTENT 3D BACKGAMMON VIEWPORT (never unmounts on phone rotation!) */}
+      <main className="relative z-10 flex-1 min-w-0 min-h-0 overflow-hidden">
+        {!isMobileLandscape && statusBanner && (
+          <div className="md:hidden pointer-events-none absolute top-2 inset-x-0 z-20 flex justify-center px-3">
+            <div className="px-3 py-1 rounded-full bg-[#120A06]/90 border border-amber-400/35 text-[11px] font-bold text-amber-200 truncate max-w-full shadow-lg">
+              {statusBanner}
+            </div>
+          </div>
+        )}
+
+        <Suspense
+          fallback={
+            <div className="w-full h-full flex items-center justify-center bg-[#120A06] text-amber-200/80 text-xs sm:text-sm font-bold">
+              {lang === 'fa' ? 'در حال آماده‌سازی تخته سه‌بعدی...' : 'Preparing 3D Board...'}
+            </div>
+          }
+        >
+          <BackgammonBoard3D
+            match={match}
+            perspective={perspective}
+            theme={theme}
+            cameraPreset={cameraPreset}
+            lang={lang}
+            t={t}
+            canInteract={canInteract}
+            legalMoves={legalMoves}
+            combinedTargets={combinedTargets}
+            selectedFrom={selectedFrom}
+            rollTriggerKey={rollTriggerKey}
+            diceRolling={diceRolling}
+            onSelectPoint={handleSelectPoint}
+            onSelectBar={handleSelectBar}
+            onSelectBearOff={handleSelectBearOff}
+            onRollClick={handleRollDice}
+          />
+        </Suspense>
+      </main>
+
+      {isMobileLandscape ? (
+        /* Slim High-Focus Side Rail for Mobile Landscape (Game + Quick Banter) */
+        <aside
+          data-testid="landscape-side-dock"
+          className="relative z-20 w-[116px] shrink-0 h-full px-1.5 py-1.5 border-s border-amber-400/25 bg-gradient-to-b from-[#170D08] via-[#120A06] to-[#170D08] flex flex-col justify-between gap-1"
+        >
             {/* Opponent Compact Strip */}
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -1652,7 +1875,7 @@ export default function App() {
                   type="button"
                   data-testid="roll-dice-btn"
                   onClick={handleRollDice}
-                  className="w-full min-h-[36px] px-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-[#1F1006] font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
+                  className="w-full min-h-[36px] px-2 rounded-xl bg-gradient-to-b from-[#F0B44B] via-[#E19828] to-[#C27B18] hover:from-[#F6C25E] hover:to-[#D18920] active:scale-95 text-[#1F1006] font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-[0_4px_14px_rgba(225,152,40,0.35),inset_0_1px_0_rgba(255,244,210,0.6)] border border-amber-200/60 cursor-pointer"
                 >
                   <Dices className="w-3.5 h-3.5 shrink-0" />
                   <span>{t.rollDice}</span>
@@ -1663,7 +1886,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleSelectBearOff(match.turn)}
-                  className="w-full min-h-[36px] px-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#1F1006] font-extrabold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                  className="w-full min-h-[36px] px-2 rounded-xl bg-gradient-to-b from-[#F5C55C] to-[#D99126] hover:from-[#F9D072] hover:to-[#E5A235] text-[#1F1006] font-extrabold text-xs flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5 shrink-0" />
                   <span>{t.bearOffNow}</span>
@@ -1674,7 +1897,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleConfirmTurn}
-                  className="w-full min-h-[36px] px-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#082218] font-extrabold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                  className="w-full min-h-[36px] px-2 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 text-[#062015] font-extrabold text-xs flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5 shrink-0" />
                   <span>{t.confirmTurn}</span>
@@ -1762,7 +1985,27 @@ export default function App() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-5 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSocialModalTab(
+                      pendingRequestsCount > 0 ? 'requests' : 'friends'
+                    );
+                    setOnlineLobbyOpen(true);
+                    handleRefreshOnline();
+                  }}
+                  aria-label={t.friendsBtn}
+                  title={t.friendsBtn}
+                  className="relative h-7 rounded-lg bg-white/8 hover:bg-white/14 border border-amber-200/15 text-amber-200 flex items-center justify-center cursor-pointer"
+                >
+                  <Users className="w-3 h-3 text-amber-300" />
+                  {pendingRequestsCount > 0 && (
+                    <span className="absolute -top-1 -end-1 min-w-[13px] h-3.5 px-0.5 rounded-full bg-red-500 text-white text-[8px] font-black flex items-center justify-center tabular-nums">
+                      {formatNum(pendingRequestsCount, lang)}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -1772,7 +2015,7 @@ export default function App() {
                   title={cameraPreset === '3d' ? t.cameraTop : t.camera3D}
                   className="h-7 rounded-lg bg-white/8 hover:bg-white/14 border border-amber-200/15 text-amber-200 flex items-center justify-center cursor-pointer"
                 >
-                  <Box className="w-3.5 h-3.5" />
+                  <Box className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
@@ -1783,9 +2026,9 @@ export default function App() {
                   className="h-7 rounded-lg bg-white/8 hover:bg-white/14 border border-amber-200/15 text-amber-200 flex items-center justify-center cursor-pointer"
                 >
                   {isFullscreen ? (
-                    <Minimize2 className="w-3.5 h-3.5" />
+                    <Minimize2 className="w-3 h-3" />
                   ) : (
-                    <Maximize2 className="w-3.5 h-3.5" />
+                    <Maximize2 className="w-3 h-3" />
                   )}
                 </button>
                 <button
@@ -1795,9 +2038,9 @@ export default function App() {
                   className="h-7 rounded-lg bg-white/8 hover:bg-white/14 border border-amber-200/15 text-amber-200 flex items-center justify-center cursor-pointer"
                 >
                   {muted ? (
-                    <VolumeX className="w-3.5 h-3.5 text-amber-200/55" />
+                    <VolumeX className="w-3 h-3 text-amber-200/55" />
                   ) : (
-                    <Volume2 className="w-3.5 h-3.5 text-amber-300" />
+                    <Volume2 className="w-3 h-3 text-amber-300" />
                   )}
                 </button>
                 <button
@@ -1806,232 +2049,13 @@ export default function App() {
                   aria-label={t.pauseTitle}
                   className="h-7 rounded-lg bg-white/8 hover:bg-white/14 border border-amber-200/15 text-amber-200 flex items-center justify-center cursor-pointer"
                 >
-                  <Pause className="w-3.5 h-3.5 text-amber-300" />
+                  <Pause className="w-3 h-3 text-amber-300" />
                 </button>
               </div>
             </div>
-          </aside>
-        </>
+        </aside>
       ) : (
-        /* ========== FULL-BLEED 3D DESKTOP & MOBILE PORTRAIT LAYOUT ========== */
         <>
-          {/* TOP COMPACT OPPONENT HUD STRIP (No backdrop-blur over WebGL!) */}
-          <header className="relative z-20 shrink-0 h-11 sm:h-12 px-2 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2 border-b border-amber-300/20 bg-[#120A06]">
-            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 sm:flex-initial">
-              <div
-                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0 overflow-hidden border-2 ${
-                  match.turn === topColor
-                    ? 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.75)]'
-                    : 'border-amber-200/30'
-                }`}
-              >
-                <img
-                  src={
-                    topColor === 'white' ? CHECKER_IVORY_IMG : CHECKER_EBONY_IMG
-                  }
-                  alt=""
-                  className="w-full h-full object-cover scale-[1.2]"
-                />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs sm:text-sm font-extrabold text-[#FFF8EB] truncate whitespace-nowrap">
-                    {topName}
-                  </span>
-                  {mode === 'online' && onlineRoom && (
-                    <span className="text-[11px] font-bold text-amber-300/80 tabular-nums whitespace-nowrap">
-                      #{formatNum(onlineRoom.roomCode, lang)}
-                    </span>
-                  )}
-                  {match.isCrawfordGame && (
-                    <span className="hidden sm:inline text-[10px] font-extrabold text-amber-300 border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 rounded-md whitespace-nowrap">
-                      {t.crawfordBadge}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-amber-100/75 tabular-nums whitespace-nowrap">
-                  <strong className="text-amber-300">
-                    {formatNum(match.scores[topColor], lang)}/
-                    {formatNum(match.targetScore, lang)}
-                  </strong>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {t.pip} {formatNum(topPips, lang)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Center Status + Turn Timer (Desktop) */}
-            <div className="hidden md:flex items-center gap-3 min-w-0">
-              <span className="text-xs font-bold text-amber-200/95 whitespace-nowrap truncate max-w-[300px]">
-                {statusBanner}
-              </span>
-              {turnTimeLimit > 0 && (
-                <div
-                  data-testid="turn-clock"
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-extrabold tabular-nums ${
-                    isClockUrgent
-                      ? 'bg-red-950/90 border-red-400/70 text-red-200'
-                      : 'bg-[#1F150E] border-amber-400/35 text-amber-200'
-                  }`}
-                >
-                  <Clock className="w-3.5 h-3.5 shrink-0" />
-                  <span>{formatClock(turnSecondsLeft, lang)}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              {/* Mobile Turn Clock Pill */}
-              {turnTimeLimit > 0 && (
-                <div
-                  data-testid="mobile-turn-clock"
-                  className={`md:hidden flex items-center gap-1 px-1.5 h-7 rounded-lg border text-[10px] font-extrabold tabular-nums ${
-                    isClockUrgent
-                      ? 'bg-red-950/90 border-red-400/70 text-red-200'
-                      : 'bg-[#1F150E] border-amber-400/35 text-amber-200'
-                  }`}
-                >
-                  <Clock className="w-3 h-3 shrink-0" />
-                  <span>{formatClock(turnSecondsLeft, lang)}</span>
-                </div>
-              )}
-
-              {/* Friends & Invites quick button */}
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setSocialModalTab(
-                    pendingRequestsCount > 0 ? 'requests' : 'friends'
-                  );
-                  setOnlineLobbyOpen(true);
-                  handleRefreshOnline();
-                }}
-                aria-label={t.friendsBtn}
-                title={t.friendsBtn}
-                className="relative w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-200 flex items-center justify-center cursor-pointer"
-              >
-                <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
-                {pendingRequestsCount > 0 && (
-                  <span className="absolute -top-1 -end-1 min-w-[15px] h-3.5 px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center tabular-nums">
-                    {formatNum(pendingRequestsCount, lang)}
-                  </span>
-                )}
-              </button>
-
-              {/* 3D Camera Angle Toggle */}
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid="camera-toggle-btn"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setCameraPreset((c) => (c === '3d' ? 'top' : '3d'));
-                }}
-                aria-label={t.cameraToggle}
-                title={cameraPreset === '3d' ? t.cameraTop : t.camera3D}
-                className="h-7 w-7 sm:w-auto sm:h-9 sm:px-2.5 rounded-lg sm:rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-200 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <Box className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span className="hidden lg:inline">
-                  {cameraPreset === '3d' ? t.camera3D : t.cameraTop}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  toggleFullscreen();
-                }}
-                aria-label={isFullscreen ? t.fullscreenExit : t.fullscreenEnter}
-                title={isFullscreen ? t.fullscreenExit : t.fullscreenEnter}
-                className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-100 flex items-center justify-center cursor-pointer"
-              >
-                {isFullscreen ? (
-                  <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
-                ) : (
-                  <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setMuted((v) => !v);
-                }}
-                aria-label={t.soundEffects}
-                className="hidden sm:flex w-9 h-9 rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-100 items-center justify-center cursor-pointer"
-              >
-                {muted ? (
-                  <VolumeX className="w-4 h-4 text-amber-200/55" />
-                ) : (
-                  <Volume2 className="w-4 h-4 text-amber-300" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setPaused(true);
-                }}
-                aria-label={t.pauseTitle}
-                className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-white/6 hover:bg-white/12 border border-amber-200/18 text-amber-100 flex items-center justify-center cursor-pointer"
-              >
-                <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
-              </button>
-            </div>
-          </header>
-
-          {/* Thin Live Turn Timer Progress Bar */}
-          {turnTimeLimit > 0 && (
-            <div className="relative z-20 shrink-0 w-full h-[3px] bg-black/70">
-              <div
-                className={`h-full transition-all duration-700 ${
-                  isClockUrgent ? 'bg-red-500' : 'bg-amber-400'
-                }`}
-                style={{ width: `${clockPct}%` }}
-              />
-            </div>
-          )}
-
-          {/* FULL-BLEED 3D PERSEPOLIS BACKGAMMON VIEWPORT */}
-          <main className="relative z-10 flex-1 min-h-0 w-full overflow-hidden">
-            {/* Compact Mobile Status Overlay */}
-            {statusBanner && (
-              <div className="md:hidden pointer-events-none absolute top-2 inset-x-0 z-20 flex justify-center px-3">
-                <div className="px-3 py-1 rounded-full bg-[#120A06]/90 border border-amber-400/35 text-[11px] font-bold text-amber-200 truncate max-w-full shadow-lg">
-                  {statusBanner}
-                </div>
-              </div>
-            )}
-
-            <BackgammonBoard3D
-              match={match}
-              perspective={perspective}
-              theme={theme}
-              cameraPreset={cameraPreset}
-              lang={lang}
-              t={t}
-              canInteract={canInteract}
-              legalMoves={legalMoves}
-              combinedTargets={combinedTargets}
-              selectedFrom={selectedFrom}
-              rollTriggerKey={rollTriggerKey}
-              onSelectPoint={handleSelectPoint}
-              onSelectBar={handleSelectBar}
-              onSelectBearOff={handleSelectBearOff}
-              onRollClick={handleRollDice}
-            />
-          </main>
 
           {/* MOBILE-ONLY CLEAN PLAYER INFO BAR */}
           <div className="relative z-20 sm:hidden shrink-0 px-3 py-1.5 border-t border-amber-300/18 bg-[#120A06] flex items-center justify-between gap-2 text-xs">
@@ -2125,7 +2149,7 @@ export default function App() {
                       type="button"
                       data-testid="roll-dice-btn"
                       onClick={handleRollDice}
-                      className="flex-1 sm:flex-none min-h-[44px] px-4 sm:px-6 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-[#1F1006] font-extrabold text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer whitespace-nowrap"
+                      className="flex-1 sm:flex-none min-h-[44px] px-4 sm:px-6 rounded-xl bg-gradient-to-b from-[#F0B44B] via-[#E19828] to-[#C27B18] hover:from-[#F6C25E] hover:to-[#D18920] active:scale-95 text-[#1F1006] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(225,152,40,0.35),inset_0_1px_0_rgba(255,244,210,0.6)] border border-amber-200/60 cursor-pointer whitespace-nowrap"
                     >
                       <Dices className="w-4 h-4 shrink-0" />
                       <span>{t.rollDice}</span>
@@ -2136,7 +2160,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleSelectBearOff(match.turn)}
-                      className="flex-1 sm:flex-none min-h-[44px] px-4 sm:px-5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-[#1F1006] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-md cursor-pointer whitespace-nowrap"
+                      className="flex-1 sm:flex-none min-h-[44px] px-4 sm:px-5 rounded-xl bg-gradient-to-b from-[#F5C55C] to-[#D99126] hover:from-[#F9D072] hover:to-[#E5A235] active:scale-95 text-[#1F1006] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-md cursor-pointer whitespace-nowrap"
                     >
                       <LogOut className="w-4 h-4 shrink-0" />
                       <span>{t.bearOffNow}</span>
@@ -2147,7 +2171,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleConfirmTurn}
-                      className="flex-1 sm:flex-none min-h-[44px] px-4 sm:px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-[#082218] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-md cursor-pointer whitespace-nowrap"
+                      className="flex-1 sm:flex-none min-h-[44px] px-4 sm:px-6 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:from-emerald-300 hover:to-emerald-500 active:scale-95 text-[#062015] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-[0_6px_18px_rgba(16,185,129,0.32)] cursor-pointer whitespace-nowrap"
                     >
                       <Check className="w-4 h-4 shrink-0" />
                       <span>{t.confirmTurn}</span>
@@ -2242,17 +2266,17 @@ export default function App() {
       {showRotatePrompt && (
         <RotatePromptOverlay
           t={t}
-          onEnterFullscreenLandscape={enterFullscreenLandscape}
-          onDismiss={() => setPortraitDismissed(true)}
           isIos={isIosDevice}
+          onEnterFullscreenLandscape={enterFullscreenLandscape}
           onOpenIphoneGuide={() => setShowIphoneGuide(true)}
+          onDismiss={() => setPortraitDismissed(true)}
         />
       )}
-
       {showIphoneGuide && (
         <IphoneFullscreenGuide t={t} onClose={() => setShowIphoneGuide(false)} />
       )}
 
+      <OfflineIndicator lang={lang} />
       {liveSocialBanner}
       {friendsModalEl}
 

@@ -46,6 +46,7 @@ interface BackgammonBoard3DProps {
   onSelectBar: (color: PlayerColor) => void;
   onSelectBearOff: (color: PlayerColor) => void;
   onRollClick: () => void;
+  diceRolling?: boolean;
 }
 
 // Reusable scratch math objects (zero GC inside animation loop)
@@ -75,6 +76,11 @@ const DIE_HALF = DIE_SIZE / 2;
 /** Quaternion that places the given die value facing straight UP (+Y) */
 function quaternionForDieFace(val: number, yaw: number): THREE.Quaternion {
   const qFace = new THREE.Quaternion();
+  if (val < 1 || val > 6) {
+    // Blank ready die: keep it upright with no numeric face on top.
+    const qYaw = new THREE.Quaternion().setFromAxisAngle(_yAxis, yaw);
+    return qYaw.multiply(qFace);
+  }
   switch (val) {
     case 1:
       qFace.identity(); // +Y is 1
@@ -146,16 +152,28 @@ function createLuxuryDie3D(
   return group;
 }
 
+const BLANK_READY_FACE = new THREE.MeshBasicMaterial({
+  transparent: true,
+  opacity: 0,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+
 function setLuxuryDieUsedState(
   dieGroup: THREE.Group,
   used: boolean,
-  pbr: LuxuryDieFaceSet
+  pbr: LuxuryDieFaceSet,
+  blank = false
 ): void {
   for (const child of dieGroup.children) {
     if (!(child instanceof THREE.Mesh)) continue;
     if (child.name === 'dieBody') {
       child.material = used ? pbr.usedBodyMaterial : pbr.bodyMaterial;
     } else if (typeof child.userData.dieFaceVal === 'number') {
+      if (blank) {
+        child.material = BLANK_READY_FACE;
+        continue;
+      }
       const val = child.userData.dieFaceVal as number;
       child.material = used
         ? pbr.usedFaceMaterials[val]
@@ -164,21 +182,47 @@ function setLuxuryDieUsedState(
   }
 }
 
-/** Build a carved wooden/ivory LatheGeometry checker profile */
+/** Build a deeply sculpted turned-wood LatheGeometry checker with concave finger dish */
 function createCheckerLatheGeometry(): THREE.LatheGeometry {
   const pts = [
     new THREE.Vector2(0.001, 0),
-    new THREE.Vector2(CHECKER_R - 0.03, 0),
-    new THREE.Vector2(CHECKER_R, 0.025),
-    new THREE.Vector2(CHECKER_R, CHECKER_H - 0.032),
-    new THREE.Vector2(CHECKER_R - 0.035, CHECKER_H),
-    new THREE.Vector2(CHECKER_R - 0.09, CHECKER_H),
-    new THREE.Vector2(CHECKER_R - 0.11, CHECKER_H - 0.018),
-    new THREE.Vector2(0.001, CHECKER_H - 0.018),
+    new THREE.Vector2(CHECKER_R - 0.032, 0),
+    new THREE.Vector2(CHECKER_R, 0.028),
+    new THREE.Vector2(CHECKER_R, CHECKER_H - 0.034),
+    new THREE.Vector2(CHECKER_R - 0.032, CHECKER_H),
+    new THREE.Vector2(CHECKER_R - 0.088, CHECKER_H),
+    new THREE.Vector2(CHECKER_R - 0.128, CHECKER_H - 0.028),
+    new THREE.Vector2(0.001, CHECKER_H - 0.030),
   ];
   const geo = new THREE.LatheGeometry(pts, 36);
   geo.computeVertexNormals();
   return geo;
+}
+
+/** Quaternion placing the given doubling-cube face (64, 2, 4, 8, 16, 32) straight UP (+Y) */
+function quaternionForCubeValue(val: number): THREE.Quaternion {
+  const q = new THREE.Quaternion();
+  switch (val) {
+    case 2:
+      q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)); // +Z
+      break;
+    case 4:
+      q.setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)); // +X
+      break;
+    case 8:
+      q.setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2)); // -X
+      break;
+    case 16:
+      q.setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)); // -Z
+      break;
+    case 32:
+      q.setFromEuler(new THREE.Euler(Math.PI, 0, 0)); // -Y
+      break;
+    default:
+      q.identity(); // +Y is 64 (initial 1x)
+      break;
+  }
+  return q;
 }
 
 /** Create crisp high-DPI CanvasTexture for brass doubling cube faces & point numbers */
@@ -232,6 +276,7 @@ interface CheckerAnimState {
   targetRotX: number;
   lifted: boolean;
   movableGlow: boolean;
+  sourceIdx: number;
 }
 
 interface DiePhysicsState {
@@ -249,6 +294,10 @@ interface DiePhysicsState {
   bounces: number;
   visible: boolean;
   used: boolean;
+  // Value currently shown by this physical die. Updated only by scene sync,
+  // so a pointer tap can never roll stale dice from the previous turn.
+  value: number;
+  settledTurnId: number;
 }
 
 interface SparkParticle {
@@ -282,6 +331,10 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const isCompactMobile =
+      Math.min(window.innerWidth, window.innerHeight) < 700 ||
+      (navigator.maxTouchPoints > 0 && window.innerWidth < 1024);
+
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
@@ -291,7 +344,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isCompactMobile ? 1.5 : 2)
     );
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -318,15 +371,16 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
     camera.lookAt(camTargetCurrent);
 
     // 3. Dramatic Warm Persian Parlor Raking Studio Lighting Rig
-    renderer.toneMappingExposure = 1.08;
-    const hemiLight = new THREE.HemisphereLight(0xffe1b5, 0x1a0d06, 0.44);
+    renderer.toneMappingExposure = 1.1;
+    const hemiLight = new THREE.HemisphereLight(0xffe6bf, 0x1a0d06, 0.48);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xffe7bd, 2.75);
+    const keyLight = new THREE.DirectionalLight(0xffebc7, 2.95);
     keyLight.position.set(-7.5, 14.5, 9.5);
     keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
+    const shadowRes = isCompactMobile ? 1024 : 2048;
+    keyLight.shadow.mapSize.width = shadowRes;
+    keyLight.shadow.mapSize.height = shadowRes;
     keyLight.shadow.camera.near = 4;
     keyLight.shadow.camera.far = 40;
     keyLight.shadow.camera.left = -13;
@@ -337,11 +391,11 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xb8d4f5, 0.62);
+    const rimLight = new THREE.DirectionalLight(0xa8ccf2, 0.72);
     rimLight.position.set(11.5, 9.5, -10.5);
     scene.add(rimLight);
 
-    const lanternWarmPoint = new THREE.PointLight(0xffa947, 1.85, 26, 1.45);
+    const lanternWarmPoint = new THREE.PointLight(0xffac4d, 2.05, 28, 1.4);
     lanternWarmPoint.position.set(-9.5, 5.8, -4.5);
     scene.add(lanternWarmPoint);
 
@@ -366,7 +420,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           opts.onImageReady(loaded.image);
         }
         if (sceneReadyForTexRedraw && !disposed) {
-          renderer.render(scene, camera);
+          wakeLoop();
         }
       });
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -403,6 +457,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       }
     ) => {
       const { bumpMap, roughnessMap } = derivePbrMapsFromImage(img, {
+        size: isCompactMobile || isSoftwareGl ? 224 : 384,
         repeatX: pbrOpts.repeatX,
         repeatY: pbrOpts.repeatY,
         cropScale: pbrOpts.cropScale,
@@ -627,7 +682,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
 
     // Authentic handmade Iranian Tabriz carpet framing the walnut backgammon box!
     const carpetPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 27.5),
+      new THREE.PlaneGeometry(44, 38),
       carpetMat
     );
     carpetPlane.rotation.x = -Math.PI / 2;
@@ -879,6 +934,31 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       boardGroup.add(hingeGroup);
     }
 
+    // Twin Handcrafted Antique-Bronze Cabinet Clasp Latches on Front Walnut Wall
+    for (const cx of [LEFT_START_X + QUAD_W * 0.5, RIGHT_START_X + QUAD_W * 0.5]) {
+      const claspGroup = new THREE.Group();
+      claspGroup.position.set(cx, wallY + 0.04, HALF_INNER_Z + WALL_THICK + 0.015);
+      const backPlate = new THREE.Mesh(
+        new RoundedBoxGeometry(0.92, 0.34, 0.05, 2, 0.015),
+        brassMat
+      );
+      claspGroup.add(backPlate);
+      const latchHook = new THREE.Mesh(
+        new RoundedBoxGeometry(0.46, 0.14, 0.09, 2, 0.025),
+        brassMat
+      );
+      latchHook.position.set(0, 0.02, 0.04);
+      claspGroup.add(latchHook);
+      const pin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 0.12, 12),
+        darkBrassMat
+      );
+      pin.rotation.x = Math.PI / 2;
+      pin.position.set(0, 0.02, 0.05);
+      claspGroup.add(pin);
+      boardGroup.add(claspGroup);
+    }
+
     // 7. 24 TRUE 3D WOOD-GRAIN MARQUETRY TRIANGLES (Normalized UVs + Real Grain Bump/Roughness!)
     const triW = COL_W * 0.94;
     const triLen = 4.35;
@@ -1025,7 +1105,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       }
     };
 
-    // 9. 3D CARVED ANTIQUE-BRONZE DOUBLING CUBE
+    // 9. 6-FACE ENGRAVED 3D ANTIQUE-BRONZE DOUBLING CUBE (Physically rotates onto active stake!)
     const cubeGroup = new THREE.Group();
     const cubeBody = new THREE.Mesh(
       new RoundedBoxGeometry(0.86, 0.86, 0.86, 6, 0.14),
@@ -1035,23 +1115,43 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
     cubeBody.receiveShadow = true;
     cubeGroup.add(cubeBody);
 
-    const cubeFaceTex = createBadgeTexture('۶۴', '#241409', '#F6DDA2', '#B88B43', 128);
-    const cubeFaceMat = new THREE.MeshBasicMaterial({ map: cubeFaceTex });
-    const cubeTopLabel = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.62, 0.62),
-      cubeFaceMat
-    );
-    cubeTopLabel.rotation.x = -Math.PI / 2;
-    cubeTopLabel.position.y = 0.435;
-    cubeGroup.add(cubeTopLabel);
+    const cubeFaceSpecs: Array<{
+      val: number;
+      pos: [number, number, number];
+      rot: [number, number, number];
+    }> = [
+      { val: 64, pos: [0, 0.435, 0], rot: [-Math.PI / 2, 0, 0] },
+      { val: 32, pos: [0, -0.435, 0], rot: [Math.PI / 2, 0, 0] },
+      { val: 2, pos: [0, 0, 0.435], rot: [0, 0, 0] },
+      { val: 16, pos: [0, 0, -0.435], rot: [0, Math.PI, 0] },
+      { val: 4, pos: [0.435, 0, 0], rot: [0, Math.PI / 2, 0] },
+      { val: 8, pos: [-0.435, 0, 0], rot: [0, -Math.PI / 2, 0] },
+    ];
+    const cubeFaceGeo = new THREE.PlaneGeometry(0.62, 0.62);
+    const cubeFaceMats: Record<number, THREE.MeshBasicMaterial> = {};
+    for (const f of cubeFaceSpecs) {
+      const mat = new THREE.MeshBasicMaterial();
+      cubeFaceMats[f.val] = mat;
+      const plate = new THREE.Mesh(cubeFaceGeo, mat);
+      plate.position.set(f.pos[0], f.pos[1], f.pos[2]);
+      plate.rotation.set(f.rot[0], f.rot[1], f.rot[2]);
+      cubeGroup.add(plate);
+    }
+    const cubeTargetQuat = new THREE.Quaternion();
     cubeGroup.position.set(TRAY_CENTER_X, 0.74, 0);
     boardGroup.add(cubeGroup);
     let lastCubeLabelKey = '';
 
-    // 10. 30 TRUE 3D LATHE-TURNED CHECKERS WITH DERIVED CARVED RELIEF PBR MAPS
+    // 10. 30 TRUE 3D LATHE-TURNED CHECKERS WITH SCULPTED CONCAVE DISH & GOLD FILLET RIM
     const checkerLatheGeo = createCheckerLatheGeometry();
-    const checkerTopGeo = new THREE.CircleGeometry(CHECKER_R - 0.032, 36);
+    const checkerTopGeo = new THREE.CircleGeometry(CHECKER_R - 0.082, 36);
     checkerTopGeo.rotateX(-Math.PI / 2);
+    const checkerFilletGeo = new THREE.RingGeometry(
+      CHECKER_R - 0.086,
+      CHECKER_R - 0.066,
+      36
+    );
+    checkerFilletGeo.rotateX(-Math.PI / 2);
 
     const ivoryRimMat = new THREE.MeshPhysicalMaterial({
       color: 0xe3cca6,
@@ -1100,9 +1200,14 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           checkerTopGeo,
           color === 'white' ? ivoryTopMat : ebonyTopMat
         );
-        top.position.y = CHECKER_H + 0.002;
+        top.position.y = CHECKER_H - 0.020;
+        top.rotation.y = (i * 1.17 + (color === 'black' ? 0.62 : 0)) % (Math.PI * 2);
         top.receiveShadow = true;
         g.add(top);
+
+        const fillet = new THREE.Mesh(checkerFilletGeo, brassMat);
+        fillet.position.y = CHECKER_H + 0.0012;
+        g.add(fillet);
 
         const sh = new THREE.Mesh(checkerShadowGeo, checkerShadowMat);
         sh.position.set(0.06, 0.004, 0.07);
@@ -1134,6 +1239,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           targetRotX: 0,
           lifted: false,
           movableGlow: false,
+          sourceIdx: -1,
         });
       }
     }
@@ -1193,6 +1299,8 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
         bounces: 0,
         visible: false,
         used: false,
+        value: 0,
+        settledTurnId: -1,
       });
     }
 
@@ -1339,6 +1447,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
 
     // 14. SYNCHRONIZE 3D SCENE FROM REACT MATCH STATE
     let firstSync = true;
+    let lastLaunchedTurnId = -1;
     const syncScene = (launchDiceRoll = false) => {
       const p = propsRef.current;
       const {
@@ -1372,28 +1481,34 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       const topColor: PlayerColor = perspective === 'white' ? 'black' : 'white';
       const bottomColor: PlayerColor = perspective;
 
-      // Update Doubling Cube position & label
-      const cubeText = formatNum(match.cubeValue === 1 ? 64 : match.cubeValue, lang);
-      const cubeKey = `${cubeText}-${match.cubeOwner ?? 'center'}`;
+      // Update 6-Face Engraved Doubling Cube textures, physical rotation & shelf position
+      const activeCubeVal = match.cubeValue === 1 ? 64 : match.cubeValue;
+      const cubeKey = `${lang}-${match.cubeOwner ? 'owned' : 'center'}`;
       if (cubeKey !== lastCubeLabelKey) {
         lastCubeLabelKey = cubeKey;
-        const newTex = createBadgeTexture(
-          cubeText,
-          match.cubeOwner ? '#D99126' : '#241409',
-          match.cubeOwner ? '#1A0D04' : '#FDE68A',
-          '#F3D283',
-          128
-        );
-        newTex.anisotropy = maxAniso;
-        cubeFaceMat.map?.dispose();
-        cubeFaceMat.map = newTex;
-        cubeFaceMat.needsUpdate = true;
+        for (const f of cubeFaceSpecs) {
+          const newTex = createBadgeTexture(
+            formatNum(f.val, lang),
+            match.cubeOwner ? '#D99126' : '#241409',
+            match.cubeOwner ? '#1A0D04' : '#FDE68A',
+            '#F3D283',
+            128
+          );
+          newTex.anisotropy = maxAniso;
+          cubeFaceMats[f.val].map?.dispose();
+          cubeFaceMats[f.val].map = newTex;
+          cubeFaceMats[f.val].needsUpdate = true;
+        }
+      }
+      cubeTargetQuat.copy(quaternionForCubeValue(activeCubeVal));
+      if (firstSync) {
+        cubeGroup.quaternion.copy(cubeTargetQuat);
       }
       cubeGroup.position.z =
         match.cubeOwner === topColor
-          ? -0.22
+          ? -0.24
           : match.cubeOwner === bottomColor
-            ? 0.22
+            ? 0.24
             : 0;
 
       // Movable sources set
@@ -1412,6 +1527,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           inTray: boolean;
           lifted: boolean;
           movable: boolean;
+          sourceIdx: number;
         }> = [];
 
         // 1. Points 1..24
@@ -1438,6 +1554,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
               inTray: false,
               lifted: isTopmost && selectedFrom === pt,
               movable: isTopmost && movableFromSet.has(pt),
+              sourceIdx: isTopmost ? pt : -1,
             });
           }
         }
@@ -1457,6 +1574,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
             inTray: false,
             lifted: isTopmost && selectedFrom === barIdx,
             movable: isTopmost && movableFromSet.has(barIdx),
+            sourceIdx: isTopmost ? barIdx : -1,
           });
         }
 
@@ -1472,6 +1590,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
             inTray: true,
             lifted: false,
             movable: false,
+            sourceIdx: -1,
           });
         }
 
@@ -1481,12 +1600,14 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           const sl = slots[i];
           if (!sl) {
             ch.mesh.visible = false;
+            ch.sourceIdx = -1;
             continue;
           }
           ch.mesh.visible = true;
           ch.lifted = sl.lifted;
           ch.movableGlow = sl.movable;
           ch.inTray = sl.inTray;
+          ch.sourceIdx = sl.sourceIdx;
           ch.targetRotX = sl.inTray ? Math.PI / 2 : 0;
 
           const liftExtra = sl.lifted ? 0.34 : 0;
@@ -1588,6 +1709,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       // Sync 3D Physical Dice State & Launch Physics Throw when rolling!
       const canRollNow =
         canInteract &&
+        !p.diceRolling &&
         match.phase === 'rolling' &&
         match.rolledTurnId !== match.turnId;
 
@@ -1624,6 +1746,8 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           const info = items[i];
           die.visible = true;
           die.used = info.used;
+          die.value = info.value;
+          die.settledTurnId = match.turnId;
           die.group.visible = true;
           die.shadow.visible = true;
 
@@ -1636,7 +1760,8 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           die.finalX = fx;
           die.finalZ = fz;
 
-          if (launchDiceRoll && !firstSync) {
+          if (launchDiceRoll && !firstSync && lastLaunchedTurnId !== match.turnId) {
+            lastLaunchedTurnId = match.turnId;
             const yaw = (Math.random() - 0.5) * 0.72;
             die.targetQuat.copy(quaternionForDieFace(info.value, yaw));
             // Launch naturally from outer wooden rail inward across the recessed walnut cavity!
@@ -1675,8 +1800,9 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           }
         }
       } else if (canRollNow) {
-        // Resting ready-to-roll luxury bone dice sitting subtly on right half ready for tap!
-        const readyVals = [6, 5];
+        // Resting ready-to-roll dice: keep the blank ivory body with NO face
+        // plates bright, so they never look like a rolled 6/5 before rolling.
+        const readyVals = [0, 0];
         for (let i = 0; i < 4; i++) {
           const die = dicePool[i];
           if (i < 2) {
@@ -1685,13 +1811,13 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
             die.used = false;
             die.group.visible = true;
             die.shadow.visible = true;
-            setLuxuryDieUsedState(die.group, false, luxuryDiePbr);
+            setLuxuryDieUsedState(die.group, false, luxuryDiePbr, true);
+            die.value = readyVals[i];
+            die.settledTurnId = -1;
             const fx = 3.25 + i * 1.18;
             const fz = i === 0 ? -0.2 : 0.24;
             die.pos.set(fx, DIE_HALF + 0.032, fz);
-            die.targetQuat.copy(
-              quaternionForDieFace(readyVals[i], i === 0 ? -0.24 : 0.28)
-            );
+            die.targetQuat.identity();
             die.group.position.copy(die.pos);
             die.group.quaternion.copy(die.targetQuat);
             die.group.scale.setScalar(1.03);
@@ -1711,48 +1837,58 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       }
 
       firstSync = false;
+      updateDesiredCamera();
+      wakeLoop();
     };
 
-    syncSceneRef.current = syncScene;
-    syncScene(false);
-
-    // 15. RESPONSIVE CAMERA AUTO-FRAMING (Desktop + Mobile Landscape + Mobile Portrait)
+    // 15. RESPONSIVE CAMERA AUTO-FRAMING (Desktop + Tighter Mobile Landscape + Mobile Portrait)
     const desiredCamPos = new THREE.Vector3();
     const desiredCamTarget = new THREE.Vector3();
+    let cachedW = Math.max(1, container.clientWidth);
+    let cachedH = Math.max(1, container.clientHeight);
 
-    const updateViewportAndCamera = (snap = false) => {
-      const w = Math.max(1, container.clientWidth);
-      const h = Math.max(1, container.clientHeight);
-      const aspect = w / h;
-      camera.aspect = aspect;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
-
-      // Compute exact distance so entire 17.8 x 11.8 3D walnut cabinet fills viewport cleanly!
+    const updateDesiredCamera = () => {
+      const aspect = cachedW / cachedH;
       const isTopView = propsRef.current.cameraPreset === 'top';
+      const isLandscapeMobile = cachedW > cachedH && cachedH <= 520;
       const vFovRad = THREE.MathUtils.degToRad(camera.fov);
       const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * aspect);
 
-      const boardSpanX = 18.2;
-      const boardSpanZ = isTopView ? 12.1 : 12.9;
+      const boardSpanX = isLandscapeMobile ? 17.3 : 18.0;
+      const boardSpanZ = isLandscapeMobile
+        ? isTopView
+          ? 11.45
+          : 11.95
+        : isTopView
+          ? 12.05
+          : 12.75;
 
       const distForH = (boardSpanZ / 2) / Math.tan(vFovRad / 2);
       const distForW = (boardSpanX / 2) / Math.tan(hFovRad / 2);
-      const baseDist = Math.max(distForH, distForW) * (aspect < 1 ? 1.03 : 1.04);
+      const marginMult = isLandscapeMobile ? 1.0 : aspect < 1 ? 1.02 : 1.03;
+      const baseDist = Math.max(distForH, distForW) * marginMult;
 
       if (isTopView) {
         desiredCamPos.set(BOARD_CENTER_X, baseDist * 0.99, baseDist * 0.11);
         desiredCamTarget.set(BOARD_CENTER_X, 0, 0.05);
       } else {
-        // Authentic 3D seated player perspective — clearly showcases recessed walls, 3D edges & dice height!
-        const pitchRad = aspect < 1 ? 0.30 : 0.38;
+        const pitchRad = aspect < 1 ? 0.30 : isLandscapeMobile ? 0.34 : 0.38;
         desiredCamPos.set(
           BOARD_CENTER_X,
           baseDist * Math.cos(pitchRad),
-          baseDist * Math.sin(pitchRad) + 0.45
+          baseDist * Math.sin(pitchRad) + 0.42
         );
-        desiredCamTarget.set(BOARD_CENTER_X, -0.15, 0.18);
+        desiredCamTarget.set(BOARD_CENTER_X, -0.15, 0.16);
       }
+    };
+
+    const updateViewportAndCamera = (snap = false) => {
+      cachedW = Math.max(1, container.clientWidth);
+      cachedH = Math.max(1, container.clientHeight);
+      camera.aspect = cachedW / cachedH;
+      camera.updateProjectionMatrix();
+      renderer.setSize(cachedW, cachedH, false);
+      updateDesiredCamera();
 
       if (snap) {
         camPosCurrent.copy(desiredCamPos);
@@ -1760,40 +1896,171 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
         camera.position.copy(camPosCurrent);
         camera.lookAt(camTargetCurrent);
       }
+      wakeLoop();
     };
 
+    // Adaptive loop wake-up helper (declared before syncScene / resize observer invokes it)
+    let frameId = 0;
+    let isIdleScheduled = false;
+    let disposed = false;
+    const wakeLoop = () => {
+      if (disposed || isSoftwareGl) return;
+      if (isIdleScheduled) {
+        window.clearTimeout(frameId);
+        isIdleScheduled = false;
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    syncSceneRef.current = syncScene;
+    syncScene(false);
     updateViewportAndCamera(true);
     const resizeObs = new ResizeObserver(() => updateViewportAndCamera(false));
     resizeObs.observe(container);
 
-    // 16. UNIFIED POINTER / TOUCH RAYCASTING (Layer 1 Proxy Hitboxes)
+    // 16. UNIFIED TAP + SMOOTH TOUCH/MOUSE DRAG-AND-DROP RAYCASTING
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
+    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.68);
 
-    let pointerDownPos: { x: number; y: number } | null = null;
-    const onPointerDown = (e: PointerEvent) => {
-      pointerDownPos = { x: e.clientX, y: e.clientY };
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (!pointerDownPos) return;
-      const moveDist = Math.hypot(
-        e.clientX - pointerDownPos.x,
-        e.clientY - pointerDownPos.y
-      );
-      pointerDownPos = null;
-      if (moveDist > 18) return;
+    interface ActiveDrag {
+      pointerId: number;
+      downX: number;
+      downY: number;
+      dragging: boolean;
+      sourceIdx: number;
+      checker: CheckerAnimState | null;
+      dragWorldPos: THREE.Vector3;
+    }
+    let activeDrag: ActiveDrag | null = null;
 
+    const hitTestBoard = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
-      _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
+      _pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      _pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(_pointer, camera);
-      const hits = raycaster.intersectObjects(hitboxes, false);
-      if (hits.length === 0) return;
+      return raycaster.intersectObjects(hitboxes, false);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const p = propsRef.current;
+      const hits = hitTestBoard(e.clientX, e.clientY);
+      let sourceIdx = -1;
+      let checker: CheckerAnimState | null = null;
+
+      if (p.canInteract && p.match.phase === 'moving' && hits.length > 0) {
+        const topColor: PlayerColor = p.perspective === 'white' ? 'black' : 'white';
+        const bottomColor: PlayerColor = p.perspective;
+        for (const hit of hits) {
+          const ud = hit.object.userData;
+          if (ud.hitType === 'point') {
+            const pt = visualSlotToPoint(ud.col, ud.isTop, p.perspective);
+            if (p.legalMoves.some((m) => m.from === pt)) {
+              sourceIdx = pt;
+              break;
+            }
+          } else if (ud.hitType === 'bar') {
+            const barColor = ud.isTop ? topColor : bottomColor;
+            if (barColor === p.match.turn) {
+              const bIdx = barIndexOf(barColor);
+              if (p.legalMoves.some((m) => m.from === bIdx)) {
+                sourceIdx = bIdx;
+                break;
+              }
+            }
+          }
+        }
+        if (sourceIdx !== -1) {
+          checker =
+            checkersByColor[p.match.turn].find(
+              (c) => c.mesh.visible && c.sourceIdx === sourceIdx
+            ) ?? null;
+        }
+      }
+
+      activeDrag = {
+        pointerId: e.pointerId,
+        downX: e.clientX,
+        downY: e.clientY,
+        dragging: false,
+        sourceIdx,
+        checker,
+        dragWorldPos: checker
+          ? checker.currentPos.clone().setY(0.68)
+          : new THREE.Vector3(),
+      };
+      wakeLoop();
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!activeDrag || activeDrag.pointerId !== e.pointerId || !activeDrag.checker) {
+        return;
+      }
+      const dist = Math.hypot(
+        e.clientX - activeDrag.downX,
+        e.clientY - activeDrag.downY
+      );
+      if (!activeDrag.dragging && dist > 10) {
+        activeDrag.dragging = true;
+        const p = propsRef.current;
+        if (p.selectedFrom !== activeDrag.sourceIdx) {
+          if (activeDrag.sourceIdx >= 1 && activeDrag.sourceIdx <= 24) {
+            p.onSelectPoint(activeDrag.sourceIdx);
+          } else {
+            p.onSelectBar(p.match.turn);
+          }
+        }
+      }
+      if (activeDrag.dragging) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(_pointer, camera);
+        if (raycaster.ray.intersectPlane(dragPlane, _v3A)) {
+          activeDrag.dragWorldPos.set(
+            THREE.MathUtils.clamp(_v3A.x, LEFT_START_X - 0.5, TRAY_CENTER_X + 0.8),
+            0.68,
+            THREE.MathUtils.clamp(_v3A.z, -HALF_INNER_Z, HALF_INNER_Z)
+          );
+        }
+        wakeLoop();
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!activeDrag || activeDrag.pointerId !== e.pointerId) return;
+      const drag = activeDrag;
+      activeDrag = null;
 
       const p = propsRef.current;
       const topColor: PlayerColor = p.perspective === 'white' ? 'black' : 'white';
       const bottomColor: PlayerColor = p.perspective;
+      const hits = hitTestBoard(e.clientX, e.clientY);
+
+      if (drag.dragging) {
+        for (const hit of hits) {
+          const ud = hit.object.userData;
+          if (ud.hitType === 'point') {
+            const pt = visualSlotToPoint(ud.col, ud.isTop, p.perspective);
+            if (p.combinedTargets.has(pt)) {
+              p.onSelectPoint(pt);
+              return;
+            }
+          } else if (ud.hitType === 'bearoff') {
+            const offColor = ud.isTop ? topColor : bottomColor;
+            if (offColor === p.match.turn && p.combinedTargets.has(offIndexOf(offColor))) {
+              p.onSelectBearOff(offColor);
+              return;
+            }
+          }
+        }
+        wakeLoop();
+        return;
+      }
+
+      const moveDist = Math.hypot(e.clientX - drag.downX, e.clientY - drag.downY);
+      if (moveDist > 18 || hits.length === 0) return;
+
       const canRollNow =
         p.canInteract &&
         p.match.phase === 'rolling' &&
@@ -1806,7 +2073,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
             p.onRollClick();
             return;
           }
-          continue; // Pass through to points underneath if not rolling
+          continue;
         }
         if (ud.hitType === 'point') {
           const pt = visualSlotToPoint(ud.col, ud.isTop, p.perspective);
@@ -1826,17 +2093,22 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       }
     };
 
+    const onPointerCancel = () => {
+      activeDrag = null;
+      wakeLoop();
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
 
     // Pre-warm shaders on GPU devices
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // 17. CONTINUOUS 3D PHYSICS & ANIMATION LOOP (Software-WebGL paced via afterDraw)
-    let frameId = 0;
-    let disposed = false;
+    // 17. CONTINUOUS 3D PHYSICS & BATTERY-SMART ADAPTIVE ANIMATION LOOP
     const startMs = performance.now();
     let lastMs = startMs;
     sceneReadyForTexRedraw = true;
@@ -1860,14 +2132,18 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
 
     const tick = () => {
       if (disposed) return;
+      isIdleScheduled = false;
       const nowMs = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
       const elapsed = (nowMs - startMs) / 1000;
+      let needsHighFps = Boolean(activeDrag?.dragging);
 
-      // Smoothly damp camera toward preset
-      updateViewportAndCamera(false);
+      // Smoothly damp camera toward preset (no per-frame setSize!)
       const dampLambda = isSoftwareGl ? 18 : 7.5;
+      if (camPosCurrent.distanceToSquared(desiredCamPos) > 0.0004) {
+        needsHighFps = true;
+      }
       camPosCurrent.x = THREE.MathUtils.damp(camPosCurrent.x, desiredCamPos.x, dampLambda, dt);
       camPosCurrent.y = THREE.MathUtils.damp(camPosCurrent.y, desiredCamPos.y, dampLambda, dt);
       camPosCurrent.z = THREE.MathUtils.damp(camPosCurrent.z, desiredCamPos.z, dampLambda, dt);
@@ -1877,11 +2153,24 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       camera.position.copy(camPosCurrent);
       camera.lookAt(camTargetCurrent);
 
-      // Animate 3D Checkers (smooth parabolic 3D arc + gentle lift hover)
+      // Smoothly rotate 6-face antique-bronze doubling cube onto active stake face
+      if (cubeGroup.quaternion.angleTo(cubeTargetQuat) > 0.008) {
+        cubeGroup.quaternion.slerp(cubeTargetQuat, Math.min(1, dt * 10));
+        needsHighFps = true;
+      } else {
+        cubeGroup.quaternion.copy(cubeTargetQuat);
+      }
+
+      // Animate 3D Checkers (drag override, smooth parabolic 3D arc, or gentle lift hover)
       for (const color of ['white', 'black'] as PlayerColor[]) {
         for (const ch of checkersByColor[color]) {
           if (!ch.mesh.visible) continue;
-          if (ch.animT < 1) {
+          if (activeDrag?.dragging && activeDrag.checker === ch) {
+            ch.currentPos.lerp(activeDrag.dragWorldPos, Math.min(1, dt * 26));
+            ch.mesh.position.copy(ch.currentPos);
+            needsHighFps = true;
+          } else if (ch.animT < 1) {
+            needsHighFps = true;
             ch.animT = Math.min(1, ch.animT + dt * 4.2);
             const ease = 1 - Math.pow(1 - ch.animT, 3);
             ch.currentPos.lerpVectors(ch.startPos, ch.targetPos, ease);
@@ -1892,6 +2181,9 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
               ch.currentPos.z
             );
           } else {
+            if (ch.currentPos.distanceToSquared(ch.targetPos) > 0.0004) {
+              needsHighFps = true;
+            }
             ch.currentPos.x = THREE.MathUtils.damp(ch.currentPos.x, ch.targetPos.x, 14, dt);
             ch.currentPos.y = THREE.MathUtils.damp(ch.currentPos.y, ch.targetPos.y, 14, dt);
             ch.currentPos.z = THREE.MathUtils.damp(ch.currentPos.z, ch.targetPos.z, 14, dt);
@@ -1948,6 +2240,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
         if (!die.visible) continue;
 
         if (die.rolling) {
+          needsHighFps = true;
           die.elapsed += dt;
           const progress = Math.min(1, die.elapsed / die.duration);
 
@@ -2084,14 +2377,19 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
           posArr[i * 3 + 2] = 0;
         }
       }
+      if (sparks.length > 0) needsHighFps = true;
       sparkGeo.attributes.position.needsUpdate = true;
 
       renderer.render(scene, camera);
 
       if (isSoftwareGl) {
         afterDraw(tick);
-      } else {
+      } else if (needsHighFps) {
         frameId = requestAnimationFrame(tick);
+      } else {
+        // Battery-saving calm idle cadence (~12fps) when board is completely still
+        isIdleScheduled = true;
+        frameId = window.setTimeout(tick, 78);
       }
     };
 
@@ -2104,8 +2402,14 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
       window.clearTimeout(frameId);
       resizeObs.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
 
+      Object.values(cubeFaceMats).forEach((m) => {
+        m.map?.dispose();
+        m.dispose();
+      });
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
           obj.geometry?.dispose();
@@ -2120,7 +2424,7 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
     };
   }, []);
 
-  // Trigger lightweight imperative sync whenever match/selection/theme/roll changes
+  // Trigger lightweight imperative sync whenever match/selection/theme/camera/roll changes
   useEffect(() => {
     const isNewRoll = props.rollTriggerKey !== prevRollTriggerRef.current;
     prevRollTriggerRef.current = props.rollTriggerKey;
@@ -2129,8 +2433,10 @@ export function BackgammonBoard3D(props: BackgammonBoard3DProps) {
     props.match,
     props.perspective,
     props.theme,
+    props.cameraPreset,
     props.lang,
     props.canInteract,
+    props.diceRolling,
     props.legalMoves,
     props.combinedTargets,
     props.selectedFrom,

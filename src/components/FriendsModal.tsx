@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Check,
@@ -90,6 +90,7 @@ export function FriendsModal({
     initialAddFriendCode ?? ''
   );
   const [addFeedback, setAddFeedback] = useState<string | null>(null);
+  const [pendingDeliveryCode, setPendingDeliveryCode] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState(initialJoinCode ?? '');
   const [copiedTarget, setCopiedTarget] = useState<
     'mycode' | 'friendlink' | 'roomcode' | 'roomlink' | null
@@ -106,6 +107,25 @@ export function FriendsModal({
       setActiveTab('friends');
     }
   }, [initialAddFriendCode]);
+
+  useEffect(() => {
+    if (!pendingDeliveryCode) return;
+    setAddFeedback(t.friendRequestWaiting);
+  }, [pendingDeliveryCode, t.friendRequestWaiting]);
+
+  // Deferred delivery (saved request sent later when the friend comes
+  // online): App's client callback marks the friend online; mirror that
+  // here by clearing the amber waiting state and showing success once.
+  const handledDeliveredRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!pendingDeliveryCode) return;
+    if (!onlineMap[pendingDeliveryCode]) return;
+    if (handledDeliveredRef.current.has(pendingDeliveryCode)) return;
+    handledDeliveredRef.current.add(pendingDeliveryCode);
+    setPendingDeliveryCode(null);
+    setAddFeedback(t.friendRequestSent);
+  }, [pendingDeliveryCode, onlineMap, t.friendRequestSent]);
+
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -190,15 +210,22 @@ export function FriendsModal({
       );
       return;
     }
+    setPendingDeliveryCode(cleaned);
+    setAddFeedback(t.friendRequestWaiting);
     const result = await onAddFriend(cleaned);
     if (result === 'sent') {
+      setPendingDeliveryCode(null);
       setAddFeedback(t.friendRequestSent);
       setFriendCodeInput('');
     } else if (result === 'saved') {
-      setAddFeedback(t.friendAddedDirect);
+      setAddFeedback(t.friendRequestWaiting);
       setFriendCodeInput('');
+    } else {
+      setPendingDeliveryCode(null);
     }
-    window.setTimeout(() => setAddFeedback(null), 3200);
+    if (result !== 'saved') {
+      window.setTimeout(() => setAddFeedback(null), 3200);
+    }
   };
 
   const handleRefresh = () => {
@@ -474,7 +501,12 @@ export function FriendsModal({
                     <span>{t.sendFriendRequest}</span>
                   </button>
                 </div>
-                {addFeedback && (
+                {pendingDeliveryCode && (
+                  <p className="text-xs font-bold text-amber-200 px-1 animate-pulse">
+                    {t.friendRequestWaiting}
+                  </p>
+                )}
+                {addFeedback && !pendingDeliveryCode && (
                   <p className="text-xs font-bold text-emerald-300 px-1">
                     {addFeedback}
                   </p>

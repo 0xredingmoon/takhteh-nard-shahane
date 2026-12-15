@@ -10,6 +10,7 @@ import {
 import { formatNum, type Lang, type TranslationDict } from '../game/i18n';
 import { TITLE_BG_IMAGE } from '../game/stickers';
 import type { BotDifficulty } from '../game/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleScreenProps {
   lang: Lang;
@@ -161,12 +162,12 @@ export function TitleScreen({
           </div>
 
           {/* Primary Menu Actions */}
-          <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-2.5 p-3.5 sm:p-4 rounded-3xl bg-[#120A06]/78 backdrop-blur-md border border-amber-300/22 shadow-[0_20px_56px_rgba(0,0,0,0.65)]">
             <button
               type="button"
               data-start="true"
               onClick={onStartBot}
-              className="w-full min-h-[52px] px-5 py-3 rounded-2xl bg-[#D99126] hover:bg-[#E5A235] active:scale-[0.985] text-[#1E1006] font-extrabold text-base sm:text-lg shadow-[0_10px_28px_rgba(217,145,38,0.34)] border border-amber-200/70 flex items-center justify-center gap-2.5 transition-all cursor-pointer whitespace-nowrap"
+              className="w-full min-h-[54px] px-5 py-3 rounded-2xl bg-gradient-to-b from-[#E7A63B] via-[#D99126] to-[#B87417] hover:from-[#F0B44B] hover:to-[#C88220] active:scale-[0.985] text-[#1E1006] font-extrabold text-base sm:text-lg shadow-[0_10px_28px_rgba(217,145,38,0.38),inset_0_1px_0_rgba(255,244,210,0.65)] border border-amber-200/75 flex items-center justify-center gap-2.5 transition-all cursor-pointer whitespace-nowrap"
             >
               <Sparkles className="w-5 h-5 shrink-0" />
               <span>{t.playVsBot}</span>
@@ -206,6 +207,8 @@ export function TitleScreen({
               <Smartphone className="w-4 h-4 text-amber-300/80 shrink-0" />
               <span>{t.playLocal}</span>
             </button>
+
+            <PWAInstallButton lang={lang} />
           </div>
 
           {/* Match Length, AI Difficulty & Turn Clock Selectors */}
